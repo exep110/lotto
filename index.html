@@ -1,0 +1,785 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>로또 6/45 분석</title>
+<style>
+/* 배치: 한 열 문서형. 최신 회차 → 당첨 확률표 → 분석 조합 → 번호판 통계(로또 용지처럼 7열) → 분포 → 최근 당첨내역 */
+:root{
+  --bg:#f3f5f9; --surface:#ffffff; --fg:#161a22; --muted:#5b6474; --line:#dde2ea;
+  --accent:#2747c7; --accent-fg:#ffffff;
+  --ball-1:#fbc400; --ball-2:#69c8f2; --ball-3:#ff7272; --ball-4:#aab0b8; --ball-5:#b0d840; --ball-fg:#14171c; --danger:#b3261e; --good:#1c7c4a; --warn:#b4540a;
+  --font:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#11141a; --surface:#1a1e26; --fg:#e8ebf1; --muted:#98a1b0; --line:#2b313c;
+    --accent:#8fa7ff; --accent-fg:#0d1120; --danger:#ff8a80; --good:#6fd49b; --warn:#ffb36b;
+    color-scheme:dark;
+  }
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+#main{display:flex;flex-direction:column;gap:36px}
+a{color:var(--accent)}
+.steps{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:6px}
+textarea{font:13px/1.5 ui-monospace,Consolas,monospace;width:100%;min-height:110px;resize:vertical;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);padding:10px 12px}
+textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.err{color:var(--danger)}
+.pill{display:inline-block;padding:0 8px;border-radius:999px;font-size:12px;font-weight:600;line-height:20px;border:1px solid currentColor}
+.pill.low{color:var(--good)}.pill.mid{color:var(--muted)}.pill.high{color:var(--warn)}
+.check{cursor:pointer;color:var(--fg)}
+.check input{accent-color:var(--accent);width:16px;height:16px;margin:0}
+input[type=text]{font:inherit;font-size:15px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);padding:7px 12px;min-width:0;flex:1 1 220px;max-width:320px}
+.result{display:flex;flex-direction:column;gap:8px;min-width:0}
+.findings{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px;max-width:72ch}
+.findings b{font-weight:700}
+.banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;background:var(--surface);padding:10px 14px}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 var(--font);font-variant-numeric:tabular-nums}
+.wrap{max-width:860px;margin:0 auto;padding-block:28px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:36px}
+h1{font-size:26px;line-height:1.25;margin:0;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:18px;line-height:1.3;margin:0;text-wrap:balance}
+p{margin:0}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+section{display:flex;flex-direction:column;gap:14px;min-width:0}
+.head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 16px}
+
+.ball{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;font-weight:700;font-size:15px;color:var(--ball-fg);flex:none}
+.ball.sm{width:28px;height:28px;font-size:12.5px}
+.b1{background:var(--ball-1)}.b2{background:var(--ball-2)}.b3{background:var(--ball-3)}.b4{background:var(--ball-4)}.b5{background:var(--ball-5)}
+.balls{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.plus{color:var(--muted);font-weight:700;padding-inline:2px}
+
+.latest{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:12px}
+.latest .ball{width:44px;height:44px;font-size:18px}
+
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
+.seg button{border:0;background:transparent;color:var(--fg);font:inherit;font-size:14px;padding:7px 12px;cursor:pointer}
+.seg button + button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-fg);font-weight:600}
+select,.btn{font:inherit;font-size:14px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);padding:7px 12px}
+.btn{cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600}
+button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+label.field{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--muted)}
+
+.games{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.games li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 0;border-bottom:1px solid var(--line)}
+.games .tag{width:20px;font-weight:700;color:var(--muted)}
+.games .meta{margin-left:auto;color:var(--muted);font-size:13px;white-space:nowrap}
+
+.board{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.cell{--p:0;border-radius:8px;border:1px solid var(--line);padding:6px 4px 5px;text-align:center;line-height:1.25;
+  background:color-mix(in srgb,var(--accent) calc(var(--p)*1%),var(--surface))}
+.cell b{display:block;font-size:15px}
+.cell span{display:block;font-size:12px;color:var(--muted)}
+.cell.strong,.cell.strong span{color:var(--accent-fg)}
+.legend{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)}
+.legend i{display:block;width:120px;max-width:40vw;height:8px;border-radius:4px;border:1px solid var(--line);
+  background:linear-gradient(90deg,var(--surface),var(--accent))}
+.rank{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px 24px}
+.rank > div{display:flex;flex-direction:column;gap:6px;min-width:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px 10px}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--muted)}
+
+.dist{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px 28px}
+.dist > div{display:flex;flex-direction:column;gap:6px;min-width:0}
+.bar{display:grid;grid-template-columns:42px minmax(0,1fr) 52px;align-items:center;gap:8px;font-size:13px}
+.bar .track{height:10px;border-radius:5px;background:color-mix(in srgb,var(--fg) 8%,transparent);overflow:hidden}
+.bar .fill{display:block;height:100%;border-radius:5px;background:var(--accent)}
+.bar .v{text-align:right;color:var(--muted)}
+.facts{display:flex;flex-wrap:wrap;gap:8px 28px}
+.facts b{font-size:20px}
+
+.odds{border-collapse:collapse;width:100%;min-width:0;max-width:520px}
+.odds th,.odds td{position:static;padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.odds td:last-child,.odds th:last-child{text-align:right}
+.odds tr.win td{font-weight:600}
+.tablewrap{overflow:auto;max-height:460px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:430px}
+th,td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{position:sticky;top:0;background:var(--surface);font-size:13px;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+.note{border-top:1px solid var(--line);padding-top:16px}
+@media (max-width:480px){
+  .ball{width:32px;height:32px;font-size:14px}
+  .latest .ball{width:38px;height:38px;font-size:16px}
+  .games .meta{margin-left:28px;width:100%}
+}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <header class="head">
+    <h1>로또 6/45 분석</h1>
+    <div class="controls"><span class="muted small" id="range"></span><button type="button" class="btn" id="update">데이터 업데이트</button></div>
+  </header>
+
+  <div class="banner small" id="stale" hidden><span id="staleMsg">새 회차가 아직 반영되지 않았습니다. 보통 추첨 다음 날 아침까지 자동으로 반영됩니다.</span><button type="button" class="btn" id="update2">다시 확인</button></div>
+
+  <section class="latest" id="dataPanel" hidden>
+    <h2>당첨번호 데이터 불러오기</h2>
+    <p class="small" id="dataMsg"></p>
+    <ol class="steps">
+      <li><a id="apiLink" target="_blank" rel="noopener">동행복권 당첨번호 데이터 열기</a>를 누르면 새 탭에 글자가 가득한 화면이 나옵니다.</li>
+      <li>그 화면에서 Ctrl+A(전체 선택)를 누른 다음 Ctrl+C(복사)를 누릅니다.</li>
+      <li>이 탭으로 돌아와 아래 칸을 클릭하고 Ctrl+V로 붙여넣은 뒤 불러오기를 누릅니다.</li>
+    </ol>
+    <textarea id="paste" aria-label="복사한 당첨번호 데이터" placeholder="여기에 붙여넣기"></textarea>
+    <div class="controls">
+      <button type="button" class="btn primary" id="loadPaste">불러오기</button>
+      <label class="field" for="file">또는 저장해 둔 파일 선택 <input type="file" id="file" accept=".json,.txt,application/json,text/plain"></label>
+      <button type="button" class="btn" id="closeData">닫기</button>
+    </div>
+  </section>
+
+  <div id="main" hidden>
+
+  <section class="latest" aria-label="최신 회차">
+    <div class="head"><h2 id="latestTitle"></h2><span class="muted small" id="latestDate"></span></div>
+    <div class="balls" id="latestBalls"></div>
+  </section>
+
+  <section>
+    <h2>한 게임의 당첨 확률</h2>
+    <div style="overflow-x:auto"><table class="odds">
+      <thead><tr><th>맞은 개수</th><th>결과</th><th>확률</th></tr></thead>
+      <tbody>
+        <tr class="win"><td>6개</td><td>1등</td><td>1/8,145,060</td></tr>
+        <tr class="win"><td>5개 + 보너스</td><td>2등</td><td>1/1,357,510</td></tr>
+        <tr class="win"><td>5개</td><td>3등</td><td>1/35,724</td></tr>
+        <tr class="win"><td>4개</td><td>4등</td><td>1/733 (0.14%)</td></tr>
+        <tr class="win"><td>3개</td><td>5등</td><td>1/45 (2.2%)</td></tr>
+        <tr><td>2개</td><td>낙첨</td><td>15.1%</td></tr>
+        <tr><td>1개</td><td>낙첨</td><td>42.4%</td></tr>
+        <tr><td>0개</td><td>낙첨</td><td>40.1%</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted small">10게임 중 8게임 이상은 0~1개만 맞는 게 보통이고, 매주 5게임을 사도 5등 이상은 약 11%(9주에 한 번꼴)입니다. 이 확률은 자동, 직접 고른 번호, 아래 분석 조합 모두 똑같습니다. 이 페이지는 당첨 확률을 높여주지 않으며, 과거 통계를 보여주고 당첨 시 덜 나눠 갖는 조합을 고르는 데까지만 도움이 됩니다.</p>
+  </section>
+
+  <section>
+    <div class="head"><h2 id="recTitle">분석 조합</h2></div>
+    <div class="controls">
+      <div class="seg" id="mode" role="group" aria-label="뽑는 방식">
+        <button type="button" data-v="best">최고 점수</button>
+        <button type="button" data-v="random">무작위 추첨</button>
+      </div>
+      <div class="seg" id="strategy" role="group" aria-label="분석 전략">
+        <button type="button" data-v="balanced">균형</button>
+        <button type="button" data-v="hot">최근 강세</button>
+        <button type="button" data-v="cold">장기 미출현</button>
+        <button type="button" data-v="random">무작위</button>
+      </div>
+      <label class="field" for="games">게임 수
+        <select id="games"><option>1</option><option>3</option><option selected>5</option><option>10</option></select>
+      </label>
+      <label class="field" for="weeks">최근 기준
+        <select id="weeks"><option value="26">6개월</option><option value="52" selected>1년</option><option value="104">2년</option></select>
+      </label>
+      <label class="field check" for="avoid"><input type="checkbox" id="avoid" checked> 인기 조합 피하기</label>
+      <button type="button" class="btn primary" id="reroll">다시 뽑기</button>
+    </div>
+    <p class="muted small" id="strategyHelp"></p>
+    <ol class="games" id="gameList"></ol>
+  </section>
+
+  <section>
+    <h2>내 번호 확인</h2>
+    <form class="controls" id="myForm">
+      <input type="text" id="myNums" inputmode="numeric" autocomplete="off" placeholder="예: 3 11 15 29 35 44" aria-label="확인할 번호 6개">
+      <button type="submit" class="btn primary">확인</button>
+    </form>
+    <div class="result small" id="myResult"><p class="muted">구매한 번호나 분석 조합을 넣으면 최신 회차 결과, 1회부터 매주 샀다면의 성적, 인기도를 보여줍니다.</p></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>번호별 통계</h2>
+      <div class="seg" id="boardMode" role="group" aria-label="통계 종류">
+        <button type="button" data-v="all">전체 출현</button>
+        <button type="button" data-v="recent">최근 출현</button>
+        <button type="button" data-v="gap">미출현 기간</button>
+        <button type="button" data-v="pop">인기도</button>
+      </div>
+    </div>
+    <p class="muted small" id="boardHelp"></p>
+    <div class="board" id="board"></div>
+    <div class="legend"><span id="legendLo"></span><i></i><span id="legendHi"></span></div>
+    <div class="rank" id="rank"></div>
+  </section>
+
+  <section>
+    <h2>당첨 조합의 모양</h2>
+    <div class="facts" id="facts"></div>
+    <div class="dist" id="dist"></div>
+  </section>
+
+  <section>
+    <h2>분석 점검</h2>
+    <ul class="findings" id="findings"></ul>
+  </section>
+
+  <section>
+    <div class="head"><h2 id="historyTitle">최근 당첨내역</h2><span class="muted small" id="historyNote"></span></div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>회차</th><th>추첨일</th><th>당첨번호</th><th>보너스</th><th>1등</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table></div>
+  </section>
+
+  </div>
+
+  <p class="muted small note">로또 추첨은 매 회차가 독립적인 무작위 추첨이라 과거 통계로 당첨 확률을 높일 수는 없습니다. 어떤 조합이든 1등 확률은 1/8,145,060로 같습니다. 데이터 출처: 동행복권. 불러온 당첨번호는 이 브라우저에만 저장됩니다.</p>
+</div>
+
+<script>
+const API_URL = "https://www.dhlottery.co.kr/lt645/selectPstLt645Info.do?srchLtEpsd=all";
+const STORE_KEY = "lotto645-draws-v1";
+// 자동 수집된 데이터 위치. GitHub Pages에서 열면 같은 저장소의 data/lotto.json을 읽는다.
+// 내 컴퓨터에 저장한 파일로 열 때도 자동으로 받으려면 아래 목록에 저장소 주소를 추가한다.
+// 예: "https://<GitHub 아이디>.github.io/<저장소 이름>/data/lotto.json"
+const DATA_URLS = ["data/lotto.json", "https://exep110.github.io/lotto/data/lotto.json"];
+const EMBEDDED = /*__DATA__*/[];
+let DRAWS = [];
+const STRATEGIES = {balanced:[0.5,0.5,0.3], hot:[0.3,1.2,-0.3], cold:[0,-0.5,1.2], random:[0,0,0]};
+const HELP = {
+  balanced: "전체·최근 출현 횟수와 미출현 기간을 고르게 반영합니다.",
+  hot: "최근 기간에 자주 나온 번호에 가중치를 줍니다.",
+  cold: "오랫동안 나오지 않은 번호에 가중치를 줍니다.",
+  random: "번호별 가중치 없이, 조합 모양 필터만 적용합니다."
+};
+const NUMS = Array.from({length:45}, (_, i) => i + 1);
+const state = {strategy:"balanced", games:5, weeks:52, board:"all", avoid:true, mode:"best"};
+const $ = id => document.getElementById(id);
+const band = n => Math.min(5, Math.floor((n - 1) / 10) + 1);
+const ball = (n, cls) => '<span class="ball b' + band(n) + (cls ? " " + cls : "") + '">' + n + "</span>";
+const sum = a => a.reduce((x, y) => x + y, 0);
+const pct = v => (v * 100).toFixed(1) + "%";
+
+function longestRun(a){
+  let best = 1, run = 1;
+  for (let i = 1; i < a.length; i++){ run = a[i] === a[i-1] + 1 ? run + 1 : 1; if (run > best) best = run; }
+  return best;
+}
+
+function analyze(weeks){
+  const last = DRAWS[DRAWS.length - 1];
+  const t = new Date(last.date + "T00:00:00Z");
+  t.setUTCDate(t.getUTCDate() - weeks * 7);
+  const cutoff = t.toISOString().slice(0, 10);
+  const recent = DRAWS.filter(d => d.date > cutoff);
+  const freqAll = Array(46).fill(0), freqRecent = Array(46).fill(0), lastSeen = Array(46).fill(-1);
+  const odd = Array(7).fill(0), low = Array(7).fill(0), run = Array(7).fill(0);
+  const past = new Set();
+  DRAWS.forEach((d, i) => {
+    d.numbers.forEach(n => { freqAll[n]++; lastSeen[n] = i; });
+    odd[d.numbers.filter(n => n % 2).length]++;
+    low[d.numbers.filter(n => n <= 22).length]++;
+    run[longestRun(d.numbers)]++;
+    past.add(d.numbers.join(","));
+  });
+  recent.forEach(d => d.numbers.forEach(n => freqRecent[n]++));
+  const gap = lastSeen.map(i => DRAWS.length - 1 - i);
+  const sums = DRAWS.map(d => sum(d.numbers)).sort((a, b) => a - b);
+  return {
+    recent, freqAll, freqRecent, gap, odd, low, run, past,
+    sumLo: sums[Math.floor(sums.length * 0.10)],
+    sumHi: sums[Math.max(0, Math.floor(sums.length * 0.90) - 1)],
+    sumMean: sum(sums) / sums.length
+  };
+}
+
+function zscores(table){
+  const v = NUMS.map(n => table[n]);
+  const mean = sum(v) / v.length;
+  const sd = Math.sqrt(sum(v.map(x => (x - mean) ** 2)) / v.length);
+  const z = Array(46).fill(0);
+  NUMS.forEach(n => { z[n] = sd ? (table[n] - mean) / sd : 0; });
+  return z;
+}
+
+function weightsFor(s, strategy){
+  const [wa, wr, wg] = STRATEGIES[strategy];
+  const za = zscores(s.freqAll), zr = zscores(s.freqRecent), zg = zscores(s.gap);
+  const w = Array(46).fill(0);
+  NUMS.forEach(n => { w[n] = Math.exp(0.6 * (wa * za[n] + wr * zr[n] + wg * zg[n])); });
+  return w;
+}
+
+function weightedPick(w){
+  const pool = NUMS.slice(), chosen = [];
+  for (let k = 0; k < 6; k++){
+    let r = Math.random() * sum(pool.map(n => w[n])), idx = 0;
+    for (; idx < pool.length - 1; idx++){ r -= w[pool[idx]]; if (r <= 0) break; }
+    chosen.push(pool.splice(idx, 1)[0]);
+  }
+  return chosen.sort((a, b) => a - b);
+}
+
+function passes(c, s){
+  const total = sum(c), odd = c.filter(n => n % 2).length, small = c.filter(n => n <= 22).length;
+  return total >= s.sumLo && total <= s.sumHi && odd >= 1 && odd <= 5 && small >= 1 && small <= 5
+    && longestRun(c) <= 2 && new Set(c.map(n => Math.floor((n - 1) / 10))).size >= 3
+    && !s.past.has(c.join(","));
+}
+
+function recommend(s, strategy, games){
+  const w = weightsFor(s, strategy), out = [];
+  if (state.avoid) NUMS.forEach(n => { w[n] *= Math.exp(-0.35 * MODEL.z[n]); });
+  for (let i = 0; i < games * 5000 && out.length < games; i++){
+    const c = weightedPick(w);
+    if (!passes(c, s)) continue;
+    if (state.avoid && popScore(c) > MODEL.cut.p33) continue;
+    if (out.some(o => o.filter(n => c.includes(n)).length >= 3)) continue;
+    out.push(c);
+  }
+  return out;
+}
+
+function setPressed(groupId, value){
+  $(groupId).querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === value)));
+}
+
+function renderStatic(){
+  const first = DRAWS[0], last = DRAWS[DRAWS.length - 1];
+  $("range").textContent = first.round + "회(" + first.date + ") ~ " + last.round + "회(" + last.date + ") · 총 " + DRAWS.length.toLocaleString() + "회";
+  $("latestTitle").textContent = last.round + "회 당첨번호";
+  $("latestDate").textContent = last.date + " 추첨" + (last.w1 != null ? " · 1등 " + last.w1 + "명" : "");
+  $("latestBalls").innerHTML = last.numbers.map(n => ball(n)).join("") + '<span class="plus">+</span>' + ball(last.bonus);
+  $("recTitle").textContent = (last.round + 1) + "회 분석 조합";
+}
+
+// 최고 점수: 번호별 점수(가중치의 로그) 합이 가장 큰 조합부터, 필터를 통과한 것만 고른다
+function bestCombos(s, strategy, games){
+  const w = weightsFor(s, strategy);
+  if (state.avoid) NUMS.forEach(n => { w[n] *= Math.exp(-0.35 * MODEL.z[n]); });
+  const score = Array(46).fill(0);
+  NUMS.forEach(n => { score[n] = Math.log(w[n]); });
+  const order = NUMS.slice().sort((a, b) => score[b] - score[a] || a - b);
+  let out = [];
+  for (const K of [24, 30, 36]){
+    const top = order.slice(0, K), cands = [], pick = [];
+    (function rec(start){
+      if (pick.length === 6){
+        const c = pick.slice().sort((a, b) => a - b);
+        if (passes(c, s) && (!state.avoid || popScore(c) <= MODEL.cut.p33)) cands.push([sum(c.map(n => score[n])), c]);
+        return;
+      }
+      for (let i = start; i <= K - (6 - pick.length); i++){ pick.push(top[i]); rec(i + 1); pick.pop(); }
+    })(0);
+    cands.sort((a, b) => b[0] - a[0] || (a[1].join(",") < b[1].join(",") ? -1 : 1));
+    out = [];
+    for (const [, c] of cands){
+      if (out.some(o => o.filter(n => c.includes(n)).length >= 3)) continue;
+      out.push(c);
+      if (out.length === games) return out;
+    }
+  }
+  return out;
+}
+
+function renderGames(s){
+  const best = state.mode === "best";
+  if (best && state.strategy === "random") state.strategy = "balanced";
+  setPressed("mode", state.mode);
+  setPressed("strategy", state.strategy);
+  $("strategy").querySelector('[data-v="random"]').hidden = best;
+  $("reroll").hidden = best;
+  $("strategyHelp").textContent = (best ? "분석 점수가 가장 높은 조합부터 보여줍니다. 데이터나 설정이 바뀌기 전까지 항상 같은 번호이며, 점수가 높아도 당첨 확률은 다른 조합과 같습니다. " : "분석으로 정한 비율대로 무작위로 뽑아, 볼 때마다 바뀝니다. ") + HELP[state.strategy] + " 합이 " + s.sumLo + "~" + s.sumHi + "를 벗어나거나, 3개 이상 연속되거나, 과거 1등과 같은 조합은 제외합니다."
+    + (state.avoid ? " 다른 사람이 많이 고를 만한 조합도 피합니다." : "");
+  const games = best ? bestCombos(s, state.strategy, state.games) : recommend(s, state.strategy, state.games);
+  $("gameList").innerHTML = games.map((c, i) => {
+    const odd = c.filter(n => n % 2).length;
+    return '<li><span class="tag">' + String.fromCharCode(65 + i) + '</span><span class="balls">' + c.map(n => ball(n)).join("")
+      + '</span><span class="meta">합 ' + sum(c) + " · 홀짝 " + odd + ":" + (6 - odd) + " · " + pill(popGrade(c)) + "</span></li>";
+  }).join("");
+}
+
+function chips(list, table, unit, fmt){
+  fmt = fmt || String;
+  return '<div class="chips">' + list.map(n => '<span class="chip">' + ball(n, "sm") + fmt(table[n]) + unit + "</span>").join("") + "</div>";
+}
+
+function renderBoard(s){
+  setPressed("boardMode", state.board);
+  const mode = state.board;
+  const table = mode === "all" ? s.freqAll : mode === "recent" ? s.freqRecent : mode === "gap" ? s.gap
+    : MODEL.z.map(v => Math.round(v * 10) / 10);
+  const fmt = mode === "pop" ? (v => (v > 0 ? "+" : "") + v.toFixed(1)) : String;
+  const unit = mode === "gap" ? "회 전" : mode === "pop" ? "" : "회";
+  const span = s.recent.length ? s.recent[0].date + " 이후 " + s.recent.length + "회" : "";
+  const expectAll = (DRAWS.length * 6 / 45).toFixed(1), expectRecent = (s.recent.length * 6 / 45).toFixed(1);
+  $("boardHelp").textContent = mode === "all"
+    ? "1회부터 지금까지 당첨번호 6개에 포함된 횟수입니다. 번호당 기대값은 " + expectAll + "회입니다."
+    : mode === "recent"
+      ? "최근 기간(" + span + ")에 나온 횟수입니다. 번호당 기대값은 " + expectRecent + "회입니다."
+      : mode === "gap"
+        ? "마지막으로 나온 뒤 지나간 회차 수입니다. 0은 최신 회차에 나왔다는 뜻입니다."
+        : MODEL.source === "data"
+          ? "회차별 5등 당첨자 수로 추정한 번호별 인기도입니다(0이 평균). 높을수록 많은 사람이 고르는 번호라 당첨되면 당첨금을 더 많은 사람과 나눕니다. 당첨 확률과는 관계없습니다."
+          : "당첨자 수 데이터가 없어 일반적인 경향(생일 날짜 1~31, 숫자 7 선호)으로 추정한 인기도입니다. 데이터 업데이트를 하면 실제 당첨자 수로 다시 계산합니다.";
+  const vals = NUMS.map(n => table[n]), lo = Math.min(...vals), hi = Math.max(...vals);
+  $("board").innerHTML = NUMS.map(n => {
+    const p = hi === lo ? 0 : Math.round((table[n] - lo) / (hi - lo) * 82);
+    return '<div class="cell' + (p > 62 ? " strong" : "") + '" style="--p:' + p + '"><b>' + n + "</b><span>" + fmt(table[n]) + "</span></div>";
+  }).join("");
+  $("legendLo").textContent = fmt(lo) + unit;
+  $("legendHi").textContent = fmt(hi) + unit;
+  const desc = NUMS.slice().sort((a, b) => table[b] - table[a] || a - b);
+  const asc = NUMS.slice().sort((a, b) => table[a] - table[b] || a - b);
+  const labels = mode === "gap" ? ["가장 오래 안 나온 번호", "가장 최근에 나온 번호"]
+    : mode === "pop" ? ["많이 고르는 번호", "적게 고르는 번호"] : ["많이 나온 번호", "적게 나온 번호"];
+  const u = mode === "pop" ? "" : "회";
+  $("rank").innerHTML = '<div><span class="small muted">' + labels[0] + "</span>" + chips(desc.slice(0, 7), table, u, fmt) + "</div>"
+    + '<div><span class="small muted">' + labels[1] + "</span>" + chips(asc.slice(0, 7), table, u, fmt) + "</div>";
+}
+
+function bars(title, counts, label){
+  const total = sum(counts), max = Math.max(...counts);
+  const rows = counts.map((c, k) => c === 0 && !label(k) ? "" :
+    '<div class="bar"><span>' + label(k) + '</span><span class="track"><span class="fill" style="width:' + (max ? c / max * 100 : 0).toFixed(1)
+    + '%"></span></span><span class="v">' + pct(c / total) + "</span></div>").join("");
+  return '<div><span class="small muted">' + title + "</span>" + rows + "</div>";
+}
+
+function renderDist(s){
+  $("facts").innerHTML = "<span>6개 번호의 합 평균 <b>" + s.sumMean.toFixed(1) + "</b></span><span>전체의 약 80%가 <b>" + s.sumLo + "~" + s.sumHi + "</b> 사이</span>";
+  $("dist").innerHTML =
+    bars("홀수 : 짝수 개수", s.odd, k => k + ":" + (6 - k))
+    + bars("낮은 수(1~22) : 높은 수(23~45)", s.low, k => k + ":" + (6 - k))
+    + bars("가장 길게 이어진 연속번호", s.run.slice(1), k => (k + 1) + "개");
+}
+
+function renderHistory(s){
+  $("historyTitle").textContent = "최근 당첨내역";
+  $("historyNote").textContent = s.recent.length ? s.recent[0].date + " 이후 " + s.recent.length + "회" : "";
+  $("history").innerHTML = s.recent.slice().reverse().map(d =>
+    "<tr><td>" + d.round + "회</td><td>" + d.date + '</td><td><span class="balls">' + d.numbers.map(n => ball(n, "sm")).join("")
+    + "</span></td><td>" + ball(d.bonus, "sm") + "</td><td>" + (d.w1 != null ? d.w1 + "명" : "-") + "</td></tr>").join("");
+}
+
+// ── 인기도 분석: 많은 사람이 고르는 번호일수록 당첨금을 나눠 갖는다 ──
+let MODEL = null;
+const median = a => { const b = a.slice().sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+
+function solve(A, b){  // 가우스 소거법
+  const n = b.length, M = A.map((row, i) => row.concat([b[i]]));
+  for (let c = 0; c < n; c++){
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = 0; r < n; r++){
+      if (r === c) continue;
+      const f = M[r][c] / M[c][c];
+      if (f) for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((row, i) => row[n] / row[i]);
+}
+
+function standardize(raw){
+  const v = NUMS.map(n => raw[n]), mean = sum(v) / 45;
+  const sd = Math.sqrt(sum(v.map(x => (x - mean) ** 2)) / 45) || 1;
+  const z = Array(46).fill(0);
+  NUMS.forEach(n => { z[n] = (raw[n] - mean) / sd; });
+  return z;
+}
+
+function buildModel(){
+  const rows = DRAWS.filter(d => d.w5 > 0);
+  const model = {source:"heuristic", rows:rows.length, evidence:null};
+  if (rows.length >= 200){
+    // 회차마다 5등(3개 일치) 당첨자 수가 주변 회차보다 얼마나 많았는지 = 그 회차 번호의 인기
+    const logs = rows.map(d => Math.log(d.w5));
+    const y = logs.map((v, i) => v - median(logs.slice(Math.max(0, i - 13), i + 14)));
+    // 회차 인기 = 6개 번호 인기의 합, 이라 보고 번호별 인기를 회귀로 추정
+    const A = Array.from({length:45}, () => Array(45).fill(0)), b = Array(45).fill(0);
+    rows.forEach((d, i) => d.numbers.forEach(p => { b[p - 1] += y[i]; d.numbers.forEach(q => { A[p - 1][q - 1] += 1; }); }));
+    for (let k = 0; k < 45; k++) A[k][k] += 5;
+    const beta = solve(A, b), raw = Array(46).fill(0);
+    NUMS.forEach(n => { raw[n] = beta[n - 1]; });
+    model.z = standardize(raw);
+    model.source = "data";
+    // 근거: 인기 번호가 나온 회차에 1등이 실제로 더 많이 나왔는지
+    const both = rows.map((d, i) => ({w1:d.w1, r:y[i]})).filter(o => o.w1 != null);
+    if (both.length >= 200){
+      const rel = both.map((o, i) => {
+        const win = both.slice(Math.max(0, i - 13), i + 14), m = sum(win.map(x => x.w1)) / win.length;
+        return m > 0 ? o.w1 / m : 1;
+      });
+      const order = both.map((o, i) => i).sort((i, j) => both[i].r - both[j].r), third = Math.floor(order.length / 3);
+      const avg = idx => sum(idx.map(i => rel[i])) / idx.length;
+      model.evidence = {low:avg(order.slice(0, third)), high:avg(order.slice(-third)), n:both.length};
+    }
+  } else {
+    // 당첨자 수 데이터가 없을 때: 생일(1~31)과 7을 많이 고르는 일반적인 경향으로 추정
+    const raw = Array(46).fill(0);
+    NUMS.forEach(n => { raw[n] = (n <= 31 ? 1 : 0) + (n % 10 === 7 ? 0.4 : 0); });
+    model.z = standardize(raw);
+  }
+  MODEL = model;
+  const scores = [];
+  let seed = 645;
+  const rand = () => { seed = (seed + 0x6D2B79F5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  for (let i = 0; i < 4000; i++){
+    const pool = NUMS.slice();
+    for (let k = 0; k < 6; k++){ const j = k + Math.floor(rand() * (45 - k)); [pool[k], pool[j]] = [pool[j], pool[k]]; }
+    scores.push(popScore(pool.slice(0, 6).sort((a, b) => a - b)));
+  }
+  scores.sort((a, b) => a - b);
+  const q = f => scores[Math.floor(scores.length * f)];
+  model.cut = {p33:q(0.33), p67:q(0.67)};
+  return model;
+}
+
+function hasProgression(c, len){
+  const set = new Set(c);
+  for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++){
+    const d = c[j] - c[i];
+    let k = 2;
+    while (set.has(c[i] + k * d)) k++;
+    if (k >= len) return true;
+  }
+  return false;
+}
+
+function patternNotes(c){
+  const notes = [], last = DRAWS[DRAWS.length - 1].numbers;
+  const col = Array(7).fill(0), row = Array(7).fill(0), tail = Array(10).fill(0);
+  c.forEach(n => { col[(n - 1) % 7]++; row[Math.floor((n - 1) / 7)]++; tail[n % 10]++; });
+  if (Math.max(...col) >= 4 || Math.max(...row) >= 4) notes.push(["용지 한 줄에 4개 이상", 2]);
+  if (hasProgression(c, 4)) notes.push(["일정 간격 수열", 2]);
+  if (Math.max(...tail) >= 3) notes.push(["끝자리 같은 수 3개 이상", 1]);
+  if (c.every(n => n <= 31)) notes.push(["모두 31 이하(생일 범위)", 1]);
+  if (c.filter(n => last.includes(n)).length >= 3) notes.push(["직전 회차 번호 3개 이상", 1.5]);
+  return notes;
+}
+
+function popScore(c){ return sum(c.map(n => MODEL.z[n])) + sum(patternNotes(c).map(x => x[1])); }
+
+function popGrade(c){
+  const s = popScore(c);
+  return s <= MODEL.cut.p33 ? ["low", "낮음"] : s <= MODEL.cut.p67 ? ["mid", "보통"] : ["high", "높음"];
+}
+const pill = g => '<span class="pill ' + g[0] + '">인기도 ' + g[1] + "</span>";
+
+function normCdf(x){
+  const t = 1 / (1 + 0.3275911 * Math.abs(x) / Math.SQRT2);
+  const e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x / 2);
+  return x >= 0 ? (1 + e) / 2 : (1 - e) / 2;
+}
+
+function rankOf(c, d){
+  const m = c.filter(n => d.numbers.includes(n)).length;
+  return m === 6 ? 1 : m === 5 && c.includes(d.bonus) ? 2 : m === 5 ? 3 : m === 4 ? 4 : m === 3 ? 5 : 0;
+}
+
+function renderCheck(){
+  const N = DRAWS.length, p = 6 / 45, E = N * p, V = N * p * (1 - p) * 45 / 44, k = 44;
+  const freq = Array(46).fill(0);
+  DRAWS.forEach(d => d.numbers.forEach(n => freq[n]++));
+  const Q = sum(NUMS.map(n => (freq[n] - E) ** 2)) / V;
+  const pv = 1 - normCdf((Math.cbrt(Q / k) - (1 - 2 / (9 * k))) / Math.sqrt(2 / (9 * k)));
+  const items = [];
+  items.push("<b>출현 횟수 차이는 우연 범위인가요?</b> " + (pv >= 0.05
+    ? "네. 번호별 출현 횟수 차이(카이제곱 " + Q.toFixed(1) + ", 자유도 44, p=" + pv.toFixed(2) + ")는 완전히 무작위인 추첨에서도 흔히 생기는 수준입니다. 많이 나온 번호가 앞으로 더 잘 나온다는 근거는 없습니다."
+    : "무작위에서 드문 정도의 차이입니다(카이제곱 " + Q.toFixed(1) + ", 자유도 44, p=" + pv.toFixed(3) + "). 다만 앞으로도 이어진다는 보장은 없습니다."));
+  items.push("<b>당첨이 잘 안 되는 이유</b> 한 게임이 5등(3개 일치) 이상이 될 확률은 약 2.4%입니다. 매주 5게임을 사도 5등 이상은 약 11%, 대략 9주에 한 번꼴입니다. 1등은 게임당 1/8,145,060입니다.");
+  if (MODEL.source === "data"){
+    items.push("<b>인기도는 어떻게 계산했나요?</b> " + MODEL.rows.toLocaleString() + "개 회차의 5등 당첨자 수가 주변 회차보다 많았는지 적었는지를 보고, 어떤 번호가 나올 때 당첨자가 많아지는지 추정했습니다. 당첨자가 많아지는 번호일수록 많은 사람이 고르는 번호입니다.");
+    if (MODEL.evidence){
+      const ev = MODEL.evidence;
+      items.push("<b>인기 조합이면 1등 당첨금이 줄어드나요?</b> 많은 사람이 고른 번호가 나온 회차(상위 1/3)의 1등 당첨자 수는 주변 회차 평균의 " + ev.high.toFixed(2) + "배, 적게 고른 번호가 나온 회차(하위 1/3)는 " + ev.low.toFixed(2) + "배였습니다. 1등 당첨금은 당첨자 수로 나누므로, 같은 1등이라도 비인기 조합이 더 많이 받는 경향이 있습니다.");
+    }
+  } else {
+    items.push("<b>인기도는 어떻게 계산했나요?</b> 지금 데이터에는 회차별 당첨자 수가 없어, 생일 날짜(1~31)와 7을 많이 고르는 일반적인 경향으로 추정했습니다. 위쪽의 <b>데이터 업데이트</b>로 다시 불러오면 실제 당첨자 수로 계산합니다.");
+  }
+  items.push("<b>인기 조합 피하기가 하는 일</b> 당첨 확률은 그대로이고, 당첨됐을 때 다른 사람과 나눌 가능성을 줄입니다. 용지 한 줄 몰림, 일정 간격 수열, 직전 회차 번호 반복처럼 사람들이 자주 고르는 모양도 함께 피합니다.");
+  $("findings").innerHTML = items.map(x => "<li>" + x + "</li>").join("");
+}
+
+function checkMine(){
+  const raw = ($("myNums").value.match(/\d+/g) || []).map(Number), c = Array.from(new Set(raw)).sort((a, b) => a - b);
+  if (c.length !== 6 || raw.length !== 6 || c.some(n => n < 1 || n > 45)){
+    $("myResult").innerHTML = '<p class="err">1~45 사이의 서로 다른 숫자 6개를 입력해 주세요.</p>';
+    return;
+  }
+  const last = DRAWS[DRAWS.length - 1], r = rankOf(c, last), m = c.filter(n => last.numbers.includes(n)).length;
+  const tally = [0, 0, 0, 0, 0, 0];
+  DRAWS.forEach(d => tally[rankOf(c, d)]++);
+  const notes = patternNotes(c).map(x => x[0]);
+  $("myResult").innerHTML = '<div class="balls">' + c.map(n => ball(n, "sm")).join("") + " " + pill(popGrade(c)) + "</div>"
+    + "<p>" + last.round + "회: " + m + "개 일치 → <b>" + (r ? r + "등" : "낙첨") + "</b></p>"
+    + "<p>1회부터 " + last.round + "회까지 매주 샀다면: 1등 " + tally[1] + "회 · 2등 " + tally[2] + "회 · 3등 " + tally[3]
+    + "회 · 4등 " + tally[4] + "회 · 5등 " + tally[5] + "회</p>"
+    + (notes.length ? '<p class="muted">사람들이 자주 고르는 모양: ' + notes.join(", ") + "</p>" : "");
+}
+
+function renderAll(){
+  const s = analyze(state.weeks);
+  renderGames(s); renderBoard(s); renderDist(s); renderHistory(s); renderCheck();
+  return s;
+}
+
+// ── 데이터 불러오기 ──
+function parseDraws(text){
+  const a = text.search(/[\[{]/), b = Math.max(text.lastIndexOf("]"), text.lastIndexOf("}"));
+  if (a < 0 || b <= a) throw new Error("당첨번호 데이터가 아닙니다. 복사한 내용을 다시 확인해 주세요.");
+  let payload;
+  try { payload = JSON.parse(text.slice(a, b + 1)); }
+  catch (e) { throw new Error("내용이 중간에 잘렸거나 형식이 다릅니다. 전체 선택 후 다시 복사해 주세요."); }
+  const rows = Array.isArray(payload) ? payload
+    : payload.data && Array.isArray(payload.data.list) ? payload.data.list
+    : Array.isArray(payload.list) ? payload.list
+    : Array.isArray(payload.data) ? payload.data : null;
+  if (!rows || !rows.length) throw new Error("회차 목록을 찾지 못했습니다. 아직 발표되지 않은 회차이거나 형식이 바뀌었을 수 있습니다.");
+  return rows.map(r => {
+    let d;
+    if (Array.isArray(r)) d = {round:+r[0], date:String(r[1]), numbers:(r[2] || []).map(Number), bonus:+r[3]};
+    else if (r && Array.isArray(r.numbers)) d = {round:+r.round, date:String(r.date), numbers:r.numbers.map(Number), bonus:+r.bonus};
+    else {
+      const ymd = String(r && r.ltRflYmd).replace(/\D/g, "");
+      d = {round:+(r && r.ltEpsd), date:ymd.slice(0, 4) + "-" + ymd.slice(4, 6) + "-" + ymd.slice(6, 8),
+           numbers:[1, 2, 3, 4, 5, 6].map(k => +(r && r["tm" + k + "WnNo"])), bonus:+(r && r.bnsWnNo)};
+    }
+    const num = v => { const s = String(v == null ? "" : v).replace(/[^\d.-]/g, ""); return s === "" || isNaN(+s) ? null : +s; };
+    if (Array.isArray(r)) Object.assign(d, {w1:num(r[4]), w5:num(r[5]), sales:num(r[6]), w4:num(r[7])});
+    else if (r && Array.isArray(r.numbers)) Object.assign(d, {w1:num(r.w1), w5:num(r.w5), sales:num(r.sales), w4:num(r.w4)});
+    else Object.assign(d, {w1:num(r.rnk1WnNope), w4:num(r.rnk4WnNope), w5:num(r.rnk5WnNope), sales:num(r.wholEpsdSumNtslAmt)});
+    d.numbers.sort((x, y) => x - y);
+    return d;
+  });
+}
+
+function validate(draws){
+  if (draws.some(d => !Number.isInteger(d.round))) throw new Error("당첨번호 형식을 알아볼 수 없습니다.");
+  draws.forEach((d, i) => {
+    const ok = /^\d{4}-\d{2}-\d{2}$/.test(d.date) && d.numbers.length === 6 && new Set(d.numbers).size === 6
+      && d.numbers.every(n => Number.isInteger(n) && n >= 1 && n <= 45)
+      && Number.isInteger(d.bonus) && d.bonus >= 1 && d.bonus <= 45 && !d.numbers.includes(d.bonus);
+    if (!ok) throw new Error(d.round + "회 데이터가 올바르지 않습니다.");
+    if (d.round !== draws[0].round + i) throw new Error((draws[0].round + i) + "회가 빠져 있습니다. 전체 데이터를 다시 불러와 주세요.");
+  });
+}
+
+function mergeDraws(base, add){
+  const m = new Map();
+  base.concat(add).forEach(d => {
+    const prev = m.get(d.round);
+    if (prev) ["w1", "w4", "w5", "sales"].forEach(k => { if (d[k] == null) d[k] = prev[k]; });
+    m.set(d.round, d);
+  });
+  return Array.from(m.values()).sort((x, y) => x.round - y.round);
+}
+
+function readStore(){
+  try { const t = localStorage.getItem(STORE_KEY); if (!t) return []; const d = parseDraws(t); validate(d); return d; }
+  catch (e) { return []; }
+}
+function writeStore(){
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(DRAWS.map(d => [d.round, d.date, d.numbers, d.bonus, d.w1, d.w5, d.sales, d.w4]))); return true; }
+  catch (e) { return false; }
+}
+
+function isStale(){
+  if (!DRAWS.length) return true;
+  const t = new Date(DRAWS[DRAWS.length - 1].date + "T21:00:00+09:00");  // 다음 추첨: 7일 뒤 토요일 저녁
+  t.setDate(t.getDate() + 7);
+  return Date.now() >= t.getTime();
+}
+
+let stats = null;
+function show(){
+  $("dataPanel").hidden = true;
+  $("main").hidden = false;
+  MODEL = buildModel();
+  renderStatic();
+  stats = renderAll();
+  $("stale").hidden = !isStale();
+}
+
+function applyData(draws){
+  const merged = mergeDraws(DRAWS, draws);
+  validate(merged);
+  DRAWS = merged;
+  const saved = writeStore();
+  show();
+  if (!saved) { $("stale").hidden = false; $("stale").firstElementChild.textContent = "이 브라우저에는 저장할 수 없어, 파일을 다시 열면 데이터를 다시 불러와야 합니다."; }
+}
+
+function openPanel(message, isError){
+  $("dataMsg").textContent = message;
+  $("dataMsg").className = "small" + (isError ? " err" : " muted");
+  $("dataPanel").hidden = false;
+}
+
+async function tryFetch(){
+  for (const url of DATA_URLS.concat([API_URL])){
+    try {
+      const r = await fetch(url, {cache:"no-store"});
+      if (!r.ok) continue;
+      const draws = parseDraws(await r.text());
+      validate(mergeDraws(DRAWS, draws));
+      applyData(draws);
+      return true;
+    } catch (e) { /* 다음 주소 시도 */ }
+  }
+  return false;
+}
+
+function loadText(text){
+  try { applyData(parseDraws(text)); $("paste").value = ""; }
+  catch (e) { openPanel(e.message, true); }
+}
+
+async function update(){
+  const btns = [$("update"), $("update2")];
+  btns.forEach(b => { b.disabled = true; });
+  const ok = await tryFetch();
+  btns.forEach(b => { b.disabled = false; });
+  if (!ok) openPanel("자동으로 받아오지 못했습니다. 아래 순서대로 불러와 주세요.");
+}
+
+$("apiLink").href = API_URL;
+$("update").addEventListener("click", update);
+$("update2").addEventListener("click", update);
+$("closeData").addEventListener("click", () => { $("dataPanel").hidden = true; });
+$("loadPaste").addEventListener("click", () => loadText($("paste").value));
+$("file").addEventListener("change", e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => loadText(String(reader.result));
+  reader.onerror = () => openPanel("파일을 읽지 못했습니다.", true);
+  reader.readAsText(f);
+  e.target.value = "";
+});
+$("strategy").addEventListener("click", e => { const b = e.target.closest("button"); if (b && stats){ state.strategy = b.dataset.v; renderGames(stats); } });
+$("boardMode").addEventListener("click", e => { const b = e.target.closest("button"); if (b && stats){ state.board = b.dataset.v; renderBoard(stats); } });
+$("games").addEventListener("change", e => { state.games = Number(e.target.value); if (stats) renderGames(stats); });
+$("weeks").addEventListener("change", e => { state.weeks = Number(e.target.value); if (DRAWS.length) stats = renderAll(); });
+$("reroll").addEventListener("click", () => { if (stats) renderGames(stats); });
+$("mode").addEventListener("click", e => { const b = e.target.closest("button"); if (b && stats){ state.mode = b.dataset.v; renderGames(stats); } });
+$("avoid").addEventListener("change", e => { state.avoid = e.target.checked; if (stats) renderGames(stats); });
+$("myForm").addEventListener("submit", e => { e.preventDefault(); if (DRAWS.length) checkMine(); });
+
+(async function init(){
+  let base = readStore();
+  try {
+    validate(EMBEDDED);
+    if (EMBEDDED.length && (!base.length || EMBEDDED[EMBEDDED.length - 1].round > base[base.length - 1].round)) base = EMBEDDED;
+  } catch (e) {}
+  if (base.length){ DRAWS = base; writeStore(); show(); }
+  // 열 때마다 자동 수집된 데이터를 확인해 새 회차를 반영한다
+  if (!(await tryFetch()) && !DRAWS.length){
+    openPanel("당첨번호 데이터를 자동으로 받아오지 못했습니다. 아래 순서대로 한 번 불러오면 이 브라우저에 저장되어, 다음부터는 파일만 열면 됩니다.");
+  }
+})();
+</script>
+</body>
+</html>
