@@ -106,6 +106,17 @@ th,td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--line);white
 th{position:sticky;top:0;background:var(--surface);font-size:13px;color:var(--muted);font-weight:600}
 tr:last-child td{border-bottom:0}
 .note{border-top:1px solid var(--line);padding-top:16px}
+.savedlist{display:flex;flex-direction:column;gap:14px}
+.saved{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.saved h3{margin:0;font-size:15px;line-height:1.35}
+.saved .games{border-top:1px solid var(--line)}
+.saved .games li:last-child{border-bottom:0}
+.saved .games .meta b{color:var(--good)}
+b.win{color:var(--good)}
+.btn.sm{padding:4px 10px;font-size:13px}
+.ball.miss{opacity:.28}
+.ball.hit{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--fg)}
+.ball.bon{opacity:.6;outline:2px dashed var(--muted);outline-offset:2px}
 @media (max-width:480px){
   .ball{width:32px;height:32px;font-size:14px}
   .latest .ball{width:38px;height:38px;font-size:16px}
@@ -143,6 +154,11 @@ tr:last-child td{border-bottom:0}
   <section class="latest" aria-label="최신 회차">
     <div class="head"><h2 id="latestTitle"></h2><span class="muted small" id="latestDate"></span></div>
     <div class="balls" id="latestBalls"></div>
+  </section>
+
+  <section id="savedSec" hidden>
+    <div class="head"><h2>저장한 번호</h2><span class="muted small">이 브라우저에만 저장됩니다</span></div>
+    <div class="savedlist" id="savedList"></div>
   </section>
 
   <section>
@@ -183,10 +199,16 @@ tr:last-child td{border-bottom:0}
         <select id="weeks"><option value="26">6개월</option><option value="52" selected>1년</option><option value="104">2년</option></select>
       </label>
       <label class="field check" for="avoid"><input type="checkbox" id="avoid" checked> 인기 조합 피하기</label>
+      <label class="field check" for="spread"><input type="checkbox" id="spread" checked> 번호 골고루 나눠 쓰기</label>
       <button type="button" class="btn primary" id="reroll">다시 뽑기</button>
     </div>
     <p class="muted small" id="strategyHelp"></p>
     <ol class="games" id="gameList"></ol>
+    <div class="controls">
+      <button type="button" class="btn" id="saveGames">이 번호 저장</button>
+      <span class="muted small" id="coverage"></span>
+    </div>
+    <p class="small" id="saveMsg" role="status"></p>
   </section>
 
   <section>
@@ -194,7 +216,9 @@ tr:last-child td{border-bottom:0}
     <form class="controls" id="myForm">
       <input type="text" id="myNums" inputmode="numeric" autocomplete="off" placeholder="예: 3 11 15 29 35 44" aria-label="확인할 번호 6개">
       <button type="submit" class="btn primary">확인</button>
+      <button type="button" class="btn" id="saveMine">저장</button>
     </form>
+    <p class="small" id="saveMineMsg" role="status"></p>
     <div class="result small" id="myResult"><p class="muted">구매한 번호나 분석 조합을 넣으면 최신 회차 결과, 1회부터 매주 샀다면의 성적, 인기도를 보여줍니다.</p></div>
   </section>
 
@@ -254,7 +278,7 @@ const HELP = {
   random: "번호별 가중치 없이, 조합 모양 필터만 적용합니다."
 };
 const NUMS = Array.from({length:45}, (_, i) => i + 1);
-const state = {strategy:"balanced", games:5, weeks:52, board:"all", avoid:true, mode:"best"};
+const state = {strategy:"balanced", games:5, weeks:52, board:"all", avoid:true, mode:"best", spread:true};
 const $ = id => document.getElementById(id);
 const band = n => Math.min(5, Math.floor((n - 1) / 10) + 1);
 const ball = (n, cls) => '<span class="ball b' + band(n) + (cls ? " " + cls : "") + '">' + n + "</span>";
@@ -329,14 +353,20 @@ function passes(c, s){
 }
 
 function recommend(s, strategy, games){
-  const w = weightsFor(s, strategy), out = [];
+  const w = weightsFor(s, strategy), out = [], uses = Array(46).fill(0);
   if (state.avoid) NUMS.forEach(n => { w[n] *= Math.exp(-0.35 * MODEL.z[n]); });
-  for (let i = 0; i < games * 5000 && out.length < games; i++){
-    const c = weightedPick(w);
-    if (!passes(c, s)) continue;
-    if (state.avoid && popScore(c) > MODEL.cut.p33) continue;
-    if (out.some(o => o.filter(n => c.includes(n)).length >= 3)) continue;
+  let fails = 0;
+  for (let i = 0; i < games * 8000 && out.length < games; i++){
+    // 골고루: 이미 쓴 번호일수록 덜 뽑히게
+    const ww = state.spread ? w.map((v, n) => v * Math.exp(-2.5 * uses[n])) : w;
+    const c = weightedPick(ww);
+    // 남은 번호로 인기도 조건을 맞추기 어려우면(3000번 실패) 그 게임은 인기도 조건을 풀어 준다
+    const ok = passes(c, s) && (!state.avoid || fails > 3000 || popScore(c) <= MODEL.cut.p33)
+      && !out.some(o => o.filter(n => c.includes(n)).length >= 3);
+    if (!ok){ fails++; continue; }
     out.push(c);
+    fails = 0;
+    c.forEach(n => uses[n]++);
   }
   return out;
 }
@@ -354,12 +384,53 @@ function renderStatic(){
   $("recTitle").textContent = (last.round + 1) + "회 분석 조합";
 }
 
+// 점수 합이 가장 큰 조합 하나를 찾는다 (점수 순으로 훑으며 가망 없는 가지는 건너뜀)
+function bestOne(s, score, usePop, exclude){
+  const order = NUMS.slice().sort((a, b) => score[b] - score[a] || a - b);
+  for (const K of [20, 28, 36, 45]){
+    const top = order.slice(0, K), pick = [];
+    const tail = [];  // tail[i][k]: top[i]부터 k개를 고를 때 가능한 최대 점수
+    for (let i = K; i >= 0; i--){ tail[i] = [0]; for (let k = 1; k <= 6; k++) tail[i][k] = i < K ? score[top[i]] + (tail[i + 1][k - 1] ?? -Infinity) : -Infinity; }
+    let best = null, bestScore = -Infinity;
+    (function rec(start, acc){
+      if (pick.length === 6){
+        const c = pick.slice().sort((a, b) => a - b);
+        if (exclude(c) || !passes(c, s) || (usePop && state.avoid && popScore(c) > MODEL.cut.p33)) return;
+        best = c; bestScore = acc;
+        return;
+      }
+      const need = 6 - pick.length;
+      for (let i = start; i <= K - need; i++){
+        if (acc + tail[i][need] <= bestScore) break;
+        pick.push(top[i]); rec(i + 1, acc + score[top[i]]); pick.pop();
+      }
+    })(0, 0);
+    if (best) return best;
+  }
+  return null;
+}
+
+// 골고루: 한 게임씩 정하면서, 이미 쓴 번호는 점수를 크게 깎는다
+function spreadCombos(s, base, games){
+  const uses = Array(46).fill(0), out = [];
+  for (let g = 0; g < games; g++){
+    const score = base.map((v, n) => v - 5 * uses[n]);
+    const exclude = c => out.some(o => o.filter(n => c.includes(n)).length >= 3);
+    const c = bestOne(s, score, true, exclude) || bestOne(s, score, false, exclude);
+    if (!c) break;
+    out.push(c);
+    c.forEach(n => uses[n]++);
+  }
+  return out;
+}
+
 // 최고 점수: 번호별 점수(가중치의 로그) 합이 가장 큰 조합부터, 필터를 통과한 것만 고른다
 function bestCombos(s, strategy, games){
   const w = weightsFor(s, strategy);
   if (state.avoid) NUMS.forEach(n => { w[n] *= Math.exp(-0.35 * MODEL.z[n]); });
   const score = Array(46).fill(0);
   NUMS.forEach(n => { score[n] = Math.log(w[n]); });
+  if (state.spread) return spreadCombos(s, score, games);
   const order = NUMS.slice().sort((a, b) => score[b] - score[a] || a - b);
   let out = [];
   for (const K of [24, 30, 36]){
@@ -391,8 +462,12 @@ function renderGames(s){
   $("strategy").querySelector('[data-v="random"]').hidden = best;
   $("reroll").hidden = best;
   $("strategyHelp").textContent = (best ? "분석 점수가 가장 높은 조합부터 보여줍니다. 데이터나 설정이 바뀌기 전까지 항상 같은 번호이며, 점수가 높아도 당첨 확률은 다른 조합과 같습니다. " : "분석으로 정한 비율대로 무작위로 뽑아, 볼 때마다 바뀝니다. ") + HELP[state.strategy] + " 합이 " + s.sumLo + "~" + s.sumHi + "를 벗어나거나, 3개 이상 연속되거나, 과거 1등과 같은 조합은 제외합니다."
-    + (state.avoid ? " 다른 사람이 많이 고를 만한 조합도 피합니다." : "");
+    + (state.avoid ? " 다른 사람이 많이 고를 만한 조합도 피합니다." : "")
+    + (state.spread ? " 여러 게임을 뽑을 때 같은 번호를 되도록 다시 쓰지 않습니다." : "");
   const games = best ? bestCombos(s, state.strategy, state.games) : recommend(s, state.strategy, state.games);
+  lastGames = games;
+  $("saveMsg").textContent = "";
+  $("coverage").textContent = games.length > 1 ? games.length + "게임에 쓴 번호 " + new Set([].concat(...games)).size + "개 / 45개" : "";
   $("gameList").innerHTML = games.map((c, i) => {
     const odd = c.filter(n => n % 2).length;
     return '<li><span class="tag">' + String.fromCharCode(65 + i) + '</span><span class="balls">' + c.map(n => ball(n)).join("")
@@ -603,6 +678,76 @@ function renderCheck(){
   $("findings").innerHTML = items.map(x => "<li>" + x + "</li>").join("");
 }
 
+// ── 저장한 번호와 당첨 확인 ──
+const SAVE_KEY = "lotto645-saved-v1";
+const STRATEGY_NAME = {balanced:"균형", hot:"최근 강세", cold:"장기 미출현", random:"무작위"};
+let lastGames = [];
+
+function readSaved(){
+  try {
+    const v = JSON.parse(localStorage.getItem(SAVE_KEY) || "[]");
+    return Array.isArray(v) ? v.filter(x => x && Number.isInteger(x.round) && Array.isArray(x.games)) : [];
+  } catch (e) { return []; }
+}
+function writeSaved(list){
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(list)); return true; } catch (e) { return false; }
+}
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[ch]));
+
+function drawDateOf(round){
+  const last = DRAWS[DRAWS.length - 1], t = new Date(last.date + "T00:00:00Z");
+  t.setUTCDate(t.getUTCDate() + 7 * (round - last.round));
+  return t.toISOString().slice(0, 10);
+}
+
+function saveSet(games, label){
+  if (!games.length) return "저장할 번호가 없습니다.";
+  const round = DRAWS[DRAWS.length - 1].round + 1, list = readSaved(), key = JSON.stringify(games);
+  if (list.some(x => x.round === round && JSON.stringify(x.games) === key)) return "이미 저장한 번호입니다.";
+  list.push({id:Date.now().toString(36), round, savedAt:new Date().toISOString().slice(0, 10), label, games});
+  if (!writeSaved(list)) return "이 브라우저에서는 저장할 수 없습니다. (사생활 보호 모드에서는 저장되지 않을 수 있습니다)";
+  renderSaved();
+  return round + "회(" + drawDateOf(round).slice(5).replace("-", "/") + " 추첨) 번호 " + games.length + "게임을 저장했습니다. 추첨 결과가 나오면 위쪽 '저장한 번호'에서 바로 확인됩니다.";
+}
+
+function renderSaved(){
+  const list = readSaved().sort((a, b) => b.round - a.round || (a.id < b.id ? 1 : -1));
+  $("savedSec").hidden = !list.length;
+  const byRound = new Map(DRAWS.map(d => [d.round, d]));
+  $("savedList").innerHTML = list.map(set => {
+    const d = byRound.get(set.round);
+    let summary, drawLine = "";
+    if (d){
+      const ranks = set.games.map(c => rankOf(c, d));
+      const most = Math.max(...set.games.map(c => c.filter(n => d.numbers.includes(n)).length));
+      summary = ranks.some(r => r)
+        ? '<b class="win">' + [1, 2, 3, 4, 5].filter(r => ranks.includes(r)).map(r => r + "등 " + ranks.filter(x => x === r).length + "게임").join(" · ") + " 당첨</b>"
+        : "당첨 없음 · 가장 많이 맞은 게임 " + most + "개";
+      drawLine = '<div class="balls"><span class="small muted">당첨번호</span>' + d.numbers.map(n => ball(n, "sm")).join("") + '<span class="plus">+</span>' + ball(d.bonus, "sm") + "</div>";
+    } else {
+      summary = '<span class="pill mid">추첨 전</span> <span class="muted">' + drawDateOf(set.round).slice(5).replace("-", "/") + " 토요일 추첨 후 자동으로 확인됩니다</span>";
+    }
+    const rows = set.games.map((c, i) => {
+      const balls = c.map(n => ball(n, "sm" + (d ? (d.numbers.includes(n) ? " hit" : n === d.bonus ? " bon" : " miss") : ""))).join("");
+      let res = "";
+      if (d){
+        const m = c.filter(n => d.numbers.includes(n)).length, r = rankOf(c, d);
+        res = m + "개 일치" + (r ? " · <b>" + r + "등</b>" : "");
+      }
+      return '<li><span class="tag">' + String.fromCharCode(65 + i) + '</span><span class="balls">' + balls + '</span><span class="meta">' + res + "</span></li>";
+    }).join("");
+    return '<article class="saved"><div class="head"><h3>' + set.round + "회 · " + esc(set.label) + " " + set.games.length + "게임</h3>"
+      + '<button type="button" class="btn sm" data-del="' + esc(set.id) + '">삭제</button></div>'
+      + '<p class="small">' + summary + "</p>" + drawLine + '<ol class="games">' + rows + "</ol>"
+      + '<span class="muted small">' + esc(set.savedAt) + " 저장</span></article>";
+  }).join("");
+}
+
+function parseMine(){
+  const raw = ($("myNums").value.match(/\d+/g) || []).map(Number), c = Array.from(new Set(raw)).sort((a, b) => a - b);
+  return c.length === 6 && raw.length === 6 && c.every(n => n >= 1 && n <= 45) ? c : null;
+}
+
 function checkMine(){
   const raw = ($("myNums").value.match(/\d+/g) || []).map(Number), c = Array.from(new Set(raw)).sort((a, b) => a - b);
   if (c.length !== 6 || raw.length !== 6 || c.some(n => n < 1 || n > 45)){
@@ -700,6 +845,7 @@ function show(){
   MODEL = buildModel();
   renderStatic();
   stats = renderAll();
+  renderSaved();
   $("stale").hidden = !isStale();
 }
 
@@ -767,6 +913,29 @@ $("reroll").addEventListener("click", () => { if (stats) renderGames(stats); });
 $("mode").addEventListener("click", e => { const b = e.target.closest("button"); if (b && stats){ state.mode = b.dataset.v; renderGames(stats); } });
 $("avoid").addEventListener("change", e => { state.avoid = e.target.checked; if (stats) renderGames(stats); });
 $("myForm").addEventListener("submit", e => { e.preventDefault(); if (DRAWS.length) checkMine(); });
+$("spread").addEventListener("change", e => { state.spread = e.target.checked; if (stats) renderGames(stats); });
+$("saveGames").addEventListener("click", () => {
+  if (!DRAWS.length) return;
+  const label = (state.mode === "best" ? "최고 점수" : "무작위 추첨") + " · " + STRATEGY_NAME[state.strategy];
+  $("saveMsg").textContent = saveSet(lastGames, label);
+});
+$("saveMine").addEventListener("click", () => {
+  if (!DRAWS.length) return;
+  const c = parseMine();
+  $("saveMineMsg").textContent = c ? saveSet([c], "직접 입력") : "1~45 사이의 서로 다른 숫자 6개를 입력해 주세요.";
+});
+$("savedList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-del]");
+  if (!b) return;
+  if (b.dataset.armed){
+    writeSaved(readSaved().filter(x => x.id !== b.dataset.del));
+    renderSaved();
+    return;
+  }
+  b.dataset.armed = "1";
+  b.textContent = "한 번 더 누르면 삭제";
+  setTimeout(() => { if (b.isConnected){ delete b.dataset.armed; b.textContent = "삭제"; } }, 3000);
+});
 
 (async function init(){
   let base = readStore();
